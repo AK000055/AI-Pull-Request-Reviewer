@@ -1,0 +1,55 @@
+node_modules/
+dist/
+coverage/
+
+# Environment files (preserve .env.example)
+.env
+.env.local
+.env.*.local
+.env.*
+!.env.example
+
+# Private keys, certificates & keystores
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+*.ppk
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+
+# Archives, comparison diffs & patches
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.patch
+*.diff
+
+# Database dumps, backups & local data
+*.bak
+*.sql.gz
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+
+# Local secrets, PKI, backups, logs & runtime artifacts
+secrets/
+pki/
+backups/
+tmp/
+temp/
+*.pid
+*.log
+npm-debug.log*
+.vitest/
+test-results/
+playwright-report/
+.DS_Store
+Thumbs.db

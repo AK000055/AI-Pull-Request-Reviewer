@@ -1,0 +1,40 @@
+# Dependencies & build output (rebuilt inside builder stage)
+node_modules
+dist
+coverage
+
+# VCS & local metadata
+.git
+.gitignore
+.vitest
+.DS_Store
+Thumbs.db
+
+# Environment files & credentials (never bake secrets into images)
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.ppk
+id_rsa
+id_ed25519
+
+# Non-runtime source, tests, docs, archives & local compose files
+tests
+docs
+*.zip
+*.log
+npm-debug.log*
+AGENTS.md
+README.md
+MILESTONE_*.md
+docker-compose.yml
+Dockerfile.*
+.dockerignore
+eslint.config.mjs
+.prettierrc
+.prettierignore
+vitest.config.ts

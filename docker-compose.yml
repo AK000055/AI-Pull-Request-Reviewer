@@ -1,0 +1,49 @@
+# Local development infrastructure ONLY.
+# Default credentials and unauthenticated local Redis are strictly development-only;
+# never reuse them in staging or production deployments.
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ai-pr-reviewer-mysql
+    restart: unless-stopped
+    environment:
+      # Development-only credentials (loopback-bound below)
+      MYSQL_ROOT_PASSWORD: root_dev_password
+      MYSQL_DATABASE: ai_pr_reviewer
+      MYSQL_USER: reviewer
+      MYSQL_PASSWORD: reviewer_password
+    ports:
+      - '127.0.0.1:3306:3306'
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test:
+        ['CMD', 'mysqladmin', 'ping', '-h', 'localhost', '-u', 'reviewer', '-previewer_password']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    container_name: ai-pr-reviewer-redis
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:6379:6379'
+    # Unauthenticated Redis is for local loopback development only; production must require ACL/AUTH + TLS.
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  mysql_data:
+  redis_data:

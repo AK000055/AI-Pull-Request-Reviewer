@@ -1,0 +1,295 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum WebhookDeliveryStatus {
+  ACCEPTED
+  QUEUED
+  IGNORED
+  DEDUPLICATED
+  FAILED
+}
+
+enum OutboxEventType {
+  PR_REVIEW
+  BRANCH_PUSH
+  BRANCH_PUSH_CONTINUE
+}
+
+enum OutboxStatus {
+  PENDING
+  DISPATCHED
+  FAILED_PERMANENT
+}
+
+enum BranchPushPhase {
+  INITIAL
+  RECONCILIATION
+}
+
+enum BranchPushStatus {
+  IN_PROGRESS
+  COMPLETED
+  FAILED_RETRYABLE
+  FAILED_PERMANENT
+}
+
+enum ReviewRunStatus {
+  PENDING
+  PROCESSING
+  CONTEXT_READY
+  COMPLETED
+  PARTIAL_COMPLETED
+  SUPERSEDED
+  SKIPPED
+  FAILED_RETRYABLE
+  FAILED_PERMANENT
+  PUBLICATION_RETRYABLE
+  PUBLICATION_UNCERTAIN
+}
+
+enum AiAnalysisStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  DISABLED
+  SKIPPED
+}
+
+enum FindingSource {
+  STATIC
+  AI
+}
+
+enum FindingSeverity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum FindingCategory {
+  SECURITY
+  CORRECTNESS
+  RELIABILITY
+  PERFORMANCE
+}
+
+model GithubInstallation {
+  id             Int          @id @default(autoincrement())
+  installationId BigInt       @unique
+  accountLogin   String       @db.VarChar(255)
+  accountType    String       @db.VarChar(64)
+  status         String       @default("active") @db.VarChar(32)
+  createdAt      DateTime     @default(now()) @db.DateTime(3)
+  updatedAt      DateTime     @updatedAt @db.DateTime(3)
+  repositories   Repository[]
+
+  @@index([accountLogin])
+  @@map("github_installations")
+}
+
+model Repository {
+  id                    Int                    @id @default(autoincrement())
+  githubRepoId          BigInt                 @unique
+  installationDbId      Int
+  installation          GithubInstallation     @relation(fields: [installationDbId], references: [id], onDelete: Restrict)
+  owner                 String                 @db.VarChar(255)
+  name                  String                 @db.VarChar(255)
+  fullName              String                 @unique @db.VarChar(512)
+  isPrivate             Boolean                @default(true)
+  defaultBranch         String                 @db.VarChar(255)
+  createdAt             DateTime               @default(now()) @db.DateTime(3)
+  updatedAt             DateTime               @updatedAt @db.DateTime(3)
+  reviewRuns             ReviewRun[]
+  webhookDeliveries      WebhookDelivery[]
+  branchPushCheckpoints  BranchPushCheckpoint[]
+  branchPushDiscoveredPrs BranchPushDiscoveredPr[]
+
+  @@index([installationDbId])
+  @@map("repositories")
+}
+
+model WebhookDelivery {
+  id                    Int                    @id @default(autoincrement())
+  deliveryId            String                 @unique @db.VarChar(128)
+  eventName             String                 @db.VarChar(64)
+  action                String?                @db.VarChar(64)
+  installationId        BigInt?
+  githubRepoId          BigInt?
+  repositoryDbId        Int?
+  repository            Repository?            @relation(fields: [repositoryDbId], references: [id], onDelete: SetNull)
+  prNumber              Int?
+  baseSha               String?                @db.VarChar(64)
+  headSha               String?                @db.VarChar(64)
+  status                WebhookDeliveryStatus
+  duplicateHitCount     Int                    @default(0)
+  rejectionReason       String?                @db.VarChar(500)
+  receivedAt            DateTime               @default(now()) @db.DateTime(3)
+  processedAt           DateTime?              @db.DateTime(3)
+  outboxEvents          ReviewOutbox[]
+  branchPushCheckpoints BranchPushCheckpoint[]
+
+  @@index([githubRepoId, prNumber, baseSha, headSha])
+  @@index([status, receivedAt])
+  @@index([repositoryDbId])
+  @@map("webhook_deliveries")
+}
+
+model BranchPushCheckpoint {
+  id                       Int              @id @default(autoincrement())
+  parentPushId             String           @unique @db.VarChar(128)
+  webhookDeliveryId        Int
+  webhookDelivery          WebhookDelivery  @relation(fields: [webhookDeliveryId], references: [id], onDelete: Cascade)
+  repositoryId             Int
+  repository               Repository       @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  installationId           BigInt
+  pushedBranch             String                   @db.VarChar(255)
+  beforeSha                String                   @db.VarChar(64)
+  afterSha                 String                   @db.VarChar(64)
+  phase                    BranchPushPhase          @default(INITIAL)
+  reconciliationPass       Int                      @default(0)
+  nextPage                 Int                      @default(1)
+  pagesProcessed           Int                      @default(0)
+  prsDiscovered            Int                      @default(0)
+  prsEligible              Int                      @default(0)
+  newPrsInCurrentPass      Int                      @default(0)
+  childEventsInserted      Int                      @default(0)
+  duplicateChildSuppressed Int                      @default(0)
+  rateLimitDelays          Int                      @default(0)
+  hasMore                  Boolean                  @default(true)
+  status                   BranchPushStatus         @default(IN_PROGRESS)
+  workerId                 String?                  @db.VarChar(128)
+  leaseExpiresAt           DateTime?                @db.DateTime(3)
+  leaseVersion             Int                      @default(0)
+  lastError                String?                  @db.VarChar(500)
+  completedAt              DateTime?                @db.DateTime(3)
+  createdAt                DateTime                 @default(now()) @db.DateTime(3)
+  updatedAt                DateTime                 @updatedAt @db.DateTime(3)
+  outboxEvents             ReviewOutbox[]
+  discoveredPrs            BranchPushDiscoveredPr[]
+
+  @@index([repositoryId, pushedBranch, status])
+  @@index([status, updatedAt])
+  @@index([status, leaseExpiresAt])
+  @@index([webhookDeliveryId])
+  @@map("branch_push_checkpoints")
+}
+
+model BranchPushDiscoveredPr {
+  id           Int                  @id @default(autoincrement())
+  checkpointId Int
+  checkpoint   BranchPushCheckpoint @relation(fields: [checkpointId], references: [id], onDelete: Cascade)
+  repositoryId Int
+  repository   Repository           @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  prNumber     Int
+  createdAt    DateTime             @default(now()) @db.DateTime(3)
+
+  @@unique([checkpointId, repositoryId, prNumber])
+  @@index([repositoryId, prNumber])
+  @@map("branch_push_discovered_prs")
+}
+
+model ReviewOutbox {
+  id                   Int                   @id @default(autoincrement())
+  webhookDeliveryId    Int?
+  webhookDelivery      WebhookDelivery?      @relation(fields: [webhookDeliveryId], references: [id], onDelete: SetNull)
+  parentPushId         String?               @db.VarChar(128)
+  branchPushCheckpoint BranchPushCheckpoint? @relation(fields: [parentPushId], references: [parentPushId], onDelete: SetNull)
+  eventType            OutboxEventType
+  idempotencyKey       String                @unique @db.VarChar(191)
+  jobId                String                @db.VarChar(191)
+  payloadJson          Json
+  status               OutboxStatus          @default(PENDING)
+  attempts             Int                   @default(0)
+  nextAttemptAt        DateTime              @default(now()) @db.DateTime(3)
+  lockedBy             String?               @db.VarChar(128)
+  lockedUntil          DateTime?             @db.DateTime(3)
+  lastError            String?               @db.VarChar(500)
+  dispatchedAt         DateTime?             @db.DateTime(3)
+  createdAt            DateTime              @default(now()) @db.DateTime(3)
+  updatedAt            DateTime              @updatedAt @db.DateTime(3)
+
+  @@index([status, nextAttemptAt, lockedUntil])
+  @@index([jobId])
+  @@index([eventType, status])
+  @@index([webhookDeliveryId])
+  @@index([parentPushId])
+  @@map("review_outbox")
+}
+
+model ReviewRun {
+  id                 Int              @id @default(autoincrement())
+  repositoryId       Int
+  repository         Repository       @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  prNumber           Int
+  baseSha            String           @db.VarChar(64)
+  headSha            String           @db.VarChar(64)
+  prTitle            String           @db.VarChar(512)
+  status             ReviewRunStatus  @default(PENDING)
+  aiStatus           AiAnalysisStatus @default(PENDING)
+  workerId            String?          @db.VarChar(128)
+  leaseExpiresAt      DateTime?        @db.DateTime(3)
+  leaseVersion        Int              @default(0)
+  attemptCount        Int              @default(0)
+  publishAttemptedAt  DateTime?        @db.DateTime(3)
+  publishAttemptCount Int              @default(0)
+  publishRetryAfterAt DateTime?        @db.DateTime(3)
+  publishSummaryOnly  Boolean          @default(false)
+  supersededByBaseSha String?          @db.VarChar(64)
+  supersededByHeadSha String?          @db.VarChar(64)
+  filesTotal          Int              @default(0)
+  filesReviewed      Int              @default(0)
+  filesSkipped       Int              @default(0)
+  isPartial          Boolean          @default(false)
+  partialReasonsJson Json?
+  summaryMarkdown    String?          @db.MediumText
+  githubReviewId     BigInt?
+  errorCode          String?          @db.VarChar(64)
+  errorMessage       String?          @db.VarChar(500)
+  startedAt          DateTime?        @db.DateTime(3)
+  completedAt        DateTime?        @db.DateTime(3)
+  createdAt          DateTime         @default(now()) @db.DateTime(3)
+  updatedAt          DateTime         @updatedAt @db.DateTime(3)
+  findings           ReviewFinding[]
+
+  @@unique([repositoryId, prNumber, baseSha, headSha])
+  @@index([repositoryId, prNumber, status])
+  @@index([status, leaseExpiresAt])
+  @@index([status, publishRetryAfterAt])
+  @@index([status, createdAt])
+  @@index([githubReviewId])
+  @@map("review_runs")
+}
+
+model ReviewFinding {
+  id              Int             @id @default(autoincrement())
+  reviewRunId     Int
+  reviewRun       ReviewRun       @relation(fields: [reviewRunId], references: [id], onDelete: Cascade)
+  fingerprint     String          @db.VarChar(64)
+  source          FindingSource
+  ruleId          String?         @db.VarChar(64)
+  filePath        String          @db.VarChar(512)
+  line            Int
+  endLine         Int?
+  severity        FindingSeverity
+  category        FindingCategory
+  title           String          @db.VarChar(255)
+  description     String          @db.Text
+  evidence        String          @db.Text
+  recommendation  String          @db.Text
+  confidence      Float?
+  inlineEligible  Boolean         @default(false)
+  publishedInline Boolean         @default(false)
+  githubCommentId BigInt?
+  createdAt       DateTime        @default(now()) @db.DateTime(3)
+
+  @@unique([reviewRunId, fingerprint])
+  @@index([reviewRunId, severity])
+  @@index([fingerprint])
+  @@map("review_findings")
+}

@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1.7
+# Production Worker image for AI-Powered GitHub Pull Request Code Reviewer
+# Aligned with .nvmrc (22.12.0) and package.json engines.node (>=22.12.0, required by Prisma 7.10.1).
+# NOTE: Docker CLI was unavailable during Phase 0; live container build & boot must be verified in M8-A03.
+
+FROM node:22.12.0-bookworm-slim AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+FROM node:22.12.0-bookworm-slim AS builder
+WORKDIR /app
+COPY package.json package-lock.json prisma.config.ts ./
+COPY prisma ./prisma
+RUN npm ci
+COPY tsconfig.json tsconfig.build.json ./
+COPY src ./src
+RUN npm run build
+
+FROM node:22.12.0-bookworm-slim AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY --chown=root:node package.json ./
+COPY --chown=root:node --from=deps /app/node_modules ./node_modules
+COPY --chown=root:node --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --chown=root:node --from=builder /app/node_modules/@prisma/client ./node_modules/@prisma/client
+COPY --chown=root:node --from=builder /app/dist ./dist
+RUN chmod -R a-w,u+rX,g+rX,o-rwx /app
+
+USER node
+
+# The Worker exposes no HTTP port and intentionally omits a fake container HEALTHCHECK.
+# Worker liveness (Outbox Dispatcher state, BullMQ consumer state, MySQL probe) is published
+# to Redis via a TTL-bounded heartbeat and surfaced on the API's GET /health/ready endpoint.
+CMD ["node", "dist/workers/review.worker.js"]
