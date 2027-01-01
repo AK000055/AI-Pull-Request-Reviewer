@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "noEmit": false
+  },
+  "files": ["src/cli/index.ts"],
+  "include": [],
+  "exclude": ["node_modules", "dist", "tests"]
+}

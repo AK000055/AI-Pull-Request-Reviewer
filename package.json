@@ -9,6 +9,7 @@
   },
   "files": [
     "dist",
+    "tsconfig.cli.json",
     "prisma",
     "prisma.config.ts",
     "package.json",
@@ -25,7 +26,8 @@
     "start:worker": "node --env-file-if-exists=.env dist/workers/review.worker.js",
     "prebuild": "npm run prisma:generate",
     "build": "tsc -p tsconfig.build.json",
-    "prepare": "node -e \"process.exit(require('fs').existsSync('src/cli/index.ts')?1:0)\" || npm run build",
+    "build:cli": "tsc -p tsconfig.cli.json",
+    "prepare": "node -e \"process.exit(require('fs').existsSync('src/cli/index.ts')?1:0)\" || npm run build:cli",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",

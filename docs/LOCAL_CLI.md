@@ -23,7 +23,7 @@ Install globally directly from the GitHub repository (keep `"private": true` in 
 npm install -g git+https://github.com/AK000055/AI-Pull-Request-Reviewer.git#feat/local-cli-mvp
 ```
 
-During Git installation, npm runs the guarded `prepare` script, which generates Prisma Client and compiles `dist/cli/index.js` (skipped cleanly in Docker builds before `src/` is copied). Leave npm lifecycle scripts enabled so the CLI build output is created.
+During Git installation, npm runs the guarded `prepare` script, which compiles `dist/cli/index.js` via `tsconfig.cli.json` without requiring Prisma Client generation (and skips cleanly in Docker builds before `src/` is copied). Leave npm lifecycle scripts enabled so the CLI build output is created.
 
 Verify installation:
 
