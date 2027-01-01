@@ -16,7 +16,7 @@ export default defineConfig(
       },
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['eslint.config.mjs'],
+          allowDefaultProject: ['eslint.config.mjs', 'bin/ai-pr-reviewer.mjs'],
         },
         tsconfigRootDir: import.meta.dirname,
       },

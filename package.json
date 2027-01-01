@@ -5,10 +5,17 @@
   "private": true,
   "type": "module",
   "bin": {
-    "ai-pr-reviewer": "dist/cli/index.js"
+    "ai-pr-reviewer": "bin/ai-pr-reviewer.mjs"
   },
   "files": [
+    "bin",
     "dist",
+    "src/cli",
+    "src/modules/analysis",
+    "src/modules/reviews/file-priority.ts",
+    "src/utils",
+    "src/types",
+    "tsconfig.json",
     "tsconfig.cli.json",
     "prisma",
     "prisma.config.ts",
@@ -27,7 +34,8 @@
     "prebuild": "npm run prisma:generate",
     "build": "tsc -p tsconfig.build.json",
     "build:cli": "tsc -p tsconfig.cli.json",
-    "prepare": "node -e \"process.exit(require('fs').existsSync('src/cli/index.ts')?1:0)\" || npm run build:cli",
+    "prepare": "node -e \"process.exit(require('fs').existsSync('src/cli/index.ts')&&require('fs').existsSync('node_modules/typescript/bin/tsc')?1:0)\" || npm run build:cli",
+    "postinstall": "node -e \"process.exit(!require('fs').existsSync('dist/cli/index.js')&&require('fs').existsSync('src/cli/index.ts')&&require('fs').existsSync('node_modules/typescript/bin/tsc')?1:0)\" || npm run build:cli",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
