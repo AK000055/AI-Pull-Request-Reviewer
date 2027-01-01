@@ -4,6 +4,17 @@
   "description": "Security-hardened AI-powered GitHub Pull Request Code Reviewer",
   "private": true,
   "type": "module",
+  "bin": {
+    "ai-pr-reviewer": "dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "prisma",
+    "prisma.config.ts",
+    "package.json",
+    "README.md",
+    "docs/LOCAL_CLI.md"
+  ],
   "engines": {
     "node": ">=22.12.0"
   },
@@ -14,6 +25,7 @@
     "start:worker": "node --env-file-if-exists=.env dist/workers/review.worker.js",
     "prebuild": "npm run prisma:generate",
     "build": "tsc -p tsconfig.build.json",
+    "prepare": "node -e \"process.exit(require('fs').existsSync('src/cli/index.ts')?1:0)\" || npm run build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
