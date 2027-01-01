@@ -16,14 +16,32 @@ The Milestone 9A local CLI lets developers install and run deterministic, offlin
 
 ## 2. Installation
 
-Install globally directly from the GitHub repository (keep `"private": true` in `package.json`; the package is **not** published to the public npm registry):
+Keep `"private": true` in `package.json`; the package is **not** published to the public npm registry.
+
+### Verified Global Install (Reliable Across npm Versions, Including npm 11.x)
 
 ```powershell
-# Feature branch (Milestone 9A)
+git clone --branch feat/local-cli-mvp --depth 1 https://github.com/AK000055/AI-Pull-Request-Reviewer.git
+cd AI-Pull-Request-Reviewer
+npm ci
+npm run build:cli
+npm pack
+npm install -g ./ai-github-pr-reviewer-0.1.0.tgz
+```
+
+### Direct Git-URL Install (Local vs. Global Note)
+
+```powershell
+# Local project install (verified on Windows Node v26.7.0 / npm 11.19.0)
+npm install --no-save git+https://github.com/AK000055/AI-Pull-Request-Reviewer.git#feat/local-cli-mvp
+
+# Direct global Git-URL install
 npm install -g git+https://github.com/AK000055/AI-Pull-Request-Reviewer.git#feat/local-cli-mvp
 ```
 
-During Git installation, npm runs the guarded `prepare` script, which compiles `dist/cli/index.js` via `tsconfig.cli.json` without requiring Prisma Client generation (and skips cleanly in Docker builds before `src/` is copied). Leave npm lifecycle scripts enabled so the CLI build output is created.
+> **Known `npm 11.19.0` limitation (Windows / Node `v26.7.0`)**: Direct `npm install -g git+https://...` currently fails on `npm 11.19.0` because npm's bundled `pacote` forwards `npm_config_global=true` into the temporary git-clone preparation install, causing a filesystem race (`TAR_ENTRY_ERROR ENOENT` / `protobufjs` `ENOENT`). Use the verified `git clone` → `npm pack` → `npm install -g ./ai-github-pr-reviewer-0.1.0.tgz` flow above on affected `npm 11.x` installations. Direct global Git-URL install has **not** yet been tested on `npm 10.9.0` / Node `22.12.0`, Linux, or macOS.
+
+The executable entry point (`bin/ai-pr-reviewer.mjs`) launches the compiled standalone CLI (`dist/cli/index.js`, built via `tsconfig.cli.json` without Prisma Client generation). Conditional `prepare` and `postinstall` guards compile `dist/cli/index.js` only when `src/cli/index.ts` and `node_modules/typescript/bin/tsc` are present (skipping cleanly in Docker builds before `src/` is copied).
 
 Verify installation:
 

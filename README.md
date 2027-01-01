@@ -274,8 +274,23 @@ The [GitHub Actions CI workflow](.github/workflows/ci.yml) runs `npm ci`, `npm r
 
 ---
 
+## Local Developer CLI (Milestone 9A — `feat/local-cli-mvp`)
+
+An offline standalone CLI (`ai-pr-reviewer`) reuses the repository's syntax-only JS/TS AST rules (`SEC001`–`SEC006`, `REL001`–`REL002`), secret redaction, and TypeScript syntax diagnostics with **no MySQL, Redis, GitHub App, or Gemini required**.
+
+```powershell
+ai-pr-reviewer scan
+ai-pr-reviewer scan --format markdown --output review-report.md
+ai-pr-reviewer hook install   # optional local post-merge & post-rewrite (rebase) hooks
+```
+
+See [docs/LOCAL_CLI.md](docs/LOCAL_CLI.md) for installation instructions (including the verified `npm pack` + `npm install -g` flow and a known `npm 11.19.0` global Git-URL `pacote` limitation), report formats, hook safety rules, and current limitations. Optional local Gemini support is deferred to Milestone 9B.
+
+---
+
 ## Detailed Documentation
 
+- [Local Developer CLI](docs/LOCAL_CLI.md) — Offline CLI installation, scanning, reports, and Git hooks (Milestone 9A).
 - [Project Overview](docs/PROJECT_OVERVIEW.md) — Objectives, MVP scope, non-goals, and AI disclosure.
 - [System Architecture](docs/ARCHITECTURE.md) — Module boundaries, schema, and pipeline design.
 - [Implementation Plan](docs/IMPLEMENTATION_PLAN.md) — Milestone breakdown and engineering milestones.
