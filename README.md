@@ -12,11 +12,68 @@ Security-hardened, modular monolithic backend (Node.js `>=22.12.0` / TypeScript)
 
 ---
 
+## Purpose & Problem Statement
+
+Automated PR reviewers built as thin LLM wrappers frequently introduce reliability and security risks: hallucinated comments on untouched lines, accidental leakage of repository secrets to external model providers, prompt injection from untrusted diffs, duplicate or stale comments when base/head branches move, and unsafe permissions or code execution.
+
+This repository addresses those gaps with a **security-first backend architecture** for JavaScript and TypeScript pull requests:
+
+- **Deterministic analysis first**: syntax-only TypeScript AST checks run without executing pull request code, loading untrusted configs, or sending data externally.
+- **Strict diff-provenance gating**: both static and optional AI findings must anchor to actual changed `RIGHT`-side lines for the exact verified `(baseSha, headSha)` pair.
+- **Fail-closed external AI**: Gemini integration is disabled by default, requires explicit installation authorization, redacts secrets before prompt assembly, runs with zero tools and `store: false`, and degrades cleanly without blocking static analysis.
+- **Durable asynchronous delivery**: webhooks persist atomically into a MySQL transactional outbox and publish only `COMMENT` reviews via four-factor reconciliation.
+
+## Core Features
+
+- **Webhook ingestion & anti-replay**: raw-body HMAC-SHA256 verification (`X-Hub-Signature-256`), transactional MySQL outbox persistence, immediate `HTTP 202` acknowledgement, and logical branch-push deduplication (`DEDUPLICATED`).
+- **Dual-SHA consistency & fan-out**: tracks `(expectedBaseSha, expectedHeadSha)` end-to-end across `pull_request` (including base-branch retargeting via `edited`) and `push` events, with bounded pagination and page-1 reconciliation.
+- **Syntax-only AST static analysis**: in-process `ts.createSourceFile` engine implementing `SEC001`–`SEC006` and `REL001`–`REL002`, non-trivia token provenance filtering, and deterministic SHA-256 fingerprinting.
+- **Optional Gemini AI review**: `@google/genai` `"3.7.0"` Interactions API adapter with strict Zod schema validation, bounded evidence checks, exact deleted-vs-added LCS provenance, conservative deduplication against static findings, and a non-fatal circuit breaker.
+- **Safe GitHub publishing**: hardcoded `event: 'COMMENT'`, commit-pinned inline comments within `MAX_INLINE_COMMENTS_PER_REVIEW`, HTTP `422` summary-only fallback, and bounded four-factor `pulls.listReviews` reconciliation.
+- **Operational resilience**: MySQL `UTC_TIMESTAMP(3)` lease fencing for review runs, separate BullMQ lock vs. `AbortController` processing deadlines, secret-aware error sanitization, and single-replica Worker heartbeat telemetry on `GET /health/ready`.
+
+---
+
+## System Workflow
+
+```mermaid
+flowchart LR
+  GH["GitHub Webhook (pull_request / push)"] --> API["Express API (raw-body HMAC + Zod)"]
+  API --> TX["MySQL Transaction (webhook_deliveries + review_outbox)"]
+  TX --> DISP["Worker Outbox Dispatcher"]
+  DISP --> Q["Redis / BullMQ Queue"]
+  Q --> ORCH["Review Orchestrator (dual-SHA + lease fencing)"]
+  ORCH --> AST["Static Analysis (ts.createSourceFile)"]
+  ORCH --> AI["Optional Gemini AI (auth + redaction + store: false)"]
+  AST --> VAL["Diff Provenance, Validation & Deduplication"]
+  AI --> VAL
+  VAL --> PUB["GitHub COMMENT Review + 4-Factor Reconciliation"]
+```
+
+1. **Webhook acceptance**: API validates `X-Hub-Signature-256` against raw request bytes, writes `webhook_deliveries` and `review_outbox` atomically, and returns `HTTP 202` (falling back to dispatcher recovery if fast-path Redis enqueue fails).
+2. **Dispatch & fan-out**: Worker's `OutboxDispatcher` polls MySQL independently of Redis readiness and dispatches `PR_REVIEW`, `BRANCH_PUSH`, and `BRANCH_PUSH_CONTINUE` jobs (branch pushes write child `PR_REVIEW` outbox rows transactionally).
+3. **Dual-SHA verification & analysis**: Worker verifies DB installation ownership, claims a MySQL-authoritative lease, confirms `(baseSha, headSha)` matches GitHub, fetches bounded commit-pinned context, and runs syntax-only AST rules plus optional authorized Gemini analysis.
+4. **Validation & publishing**: Findings are filtered to changed `RIGHT`-side diff lines, sanitized for safe Markdown, deduplicated, and published strictly as a `COMMENT` review pinned to `expectedHeadSha`.
+
+---
+
+## Technology Stack
+
+| Layer             | Technology                                                         |
+| ----------------- | ------------------------------------------------------------------ |
+| Runtime & Lang    | Node.js `>=22.12.0` (`.nvmrc`: `22.12.0`), TypeScript `5.9.3` ESM  |
+| HTTP API          | Express `5`, Pino `10` / `pino-http`, Zod `4`                      |
+| Database & ORM    | MySQL `8`, Prisma `7.10.1`, `@prisma/adapter-mariadb@7.10.1`       |
+| Queue & Locking   | Redis `7`, `ioredis@6.1.1`, `bullmq@6.7.12`                        |
+| GitHub & Analysis | `@octokit/rest`, `@octokit/auth-app`, TypeScript Compiler API      |
+| Optional AI       | `@google/genai@3.7.0` (Interactions API, `store: false`)           |
+| Testing & Quality | Vitest `5`, Supertest, ESLint `10` (`typescript-eslint`), Prettier |
+
+---
+
 ## Architecture Overview
 
-- **Technology Stack**: Node.js `>=22.12.0` (`.nvmrc` pinned to `22.12.0`), TypeScript `5.9.3` (strict mode, ESM), Express `5`, MySQL `8` (`prisma@7.10.1` + `@prisma/adapter-mariadb@7.10.1`), Redis `7` (`ioredis@6.1.1` + `bullmq@6.7.12`), Octokit (`@octokit/rest` + `@octokit/auth-app`), optional `@google/genai@3.7.0`, Zod `4`, Pino `10`, Vitest `5`.
-
-- **API Entry Point (`src/api/server.ts`)**: Express 5 HTTP server providing `GET /health/live`, `GET /health/ready` (reading Worker-published Redis AI availability snapshots via `src/queue/ai-health-store.ts` without falsely claiming `healthy`), and raw-body-verified `POST /webhooks/github` (`src/api/routes/webhook.routes.ts` mounted before `express.json()`) with bounded concurrency, timeouts (`30s` request / `10s` headers), sanitized error handling, and request-ID structured logging.
+- **API Entry Point (`src/api/server.ts`)**: Express 5 HTTP server providing `GET /health/live`, `GET /health/ready` (combining MySQL, Redis, single-replica Worker heartbeat, and informational Worker-published AI availability snapshots without falsely claiming `healthy`), and raw-body-verified `POST /webhooks/github` (`src/api/routes/webhook.routes.ts` mounted before `express.json()`) with bounded concurrency, timeouts (`30s` request / `10s` headers), sanitized error handling, and request-ID structured logging.
 - **Worker Entry Point (`src/workers/review.worker.ts`)**: Independent Worker process running the MySQL **Outbox Dispatcher (`src/workers/outbox-dispatcher.ts`)** decoupled from Redis availability and BullMQ consumer readiness, non-blocking `GeminiAvailabilityService` probe & Redis AI health snapshot heartbeats, plus BullMQ consumer for all three enabled handlers (`PR_REVIEW`, `BRANCH_PUSH`, `BRANCH_PUSH_CONTINUE`), per-installation concurrency limits, abortable `REVIEW_MAX_PROCESSING_MS` signal propagation, and `attachWorkerTelemetry`.
 - **Static Analysis Engine (`src/modules/analysis/`)**: Pure in-process `ts.createSourceFile` syntax-only AST engine (`SEC001`–`SEC006` & `REL001`–`REL002`), participating non-trivia token `provenanceSpans` diff filtering (`diff-finding-filter.ts`), deterministic earliest-token anchoring, SHA-256 deduplication, shared canonical `SEC001` credential redaction (`src/utils/secret-patterns.ts`), and explicit per-file skip isolation.
 - **Gemini AI Review Engine (`src/modules/llm/` & `src/modules/reviews/`)**: Provider-agnostic `LlmReviewProvider` interface + `@google/genai` `"3.7.0"` Interactions API adapter (`client.interactions.create` with explicit `store: false`, top-level `system_instruction`, `response_format` JSON Schema, zero tools/grounding, per-request `timeout_ms`/`AbortSignal`, SDK retries disabled), fail-closed `ai-authorization.ts`, pre-prompt `SEC001` secret redaction (`secret-redaction.ts`), `<untrusted_pr_data>` prompt-injection isolation (`prompt-builder.ts`), independent char/token budgeting (`token-budget.ts`), strict Zod schema + diff/evidence validation (`response-schema.ts`, `finding-validator.ts`), conservative deduplication against static findings (`deduplicator.ts`), Markdown XSS/URL/`@mention` sanitization (`markdown-sanitizer.ts`), non-fatal availability circuit breaker (`gemini-availability.ts`), and standalone static-only fallback engine (`ai-review-engine.ts`).
@@ -31,6 +88,18 @@ Detailed planning & design docs:
 - [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
+- [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md)
+
+---
+
+## Security Architecture
+
+- **Zero execution of untrusted repository code**: static analysis uses `ts.createSourceFile` syntax-only parsing — never `ts.createProgram`, `tsconfig.json` loading, `child_process`, or PR scripts/tests.
+- **Prompt injection & Markdown XSS defense**: PR content is isolated in `<untrusted_pr_data>` delimiters separate from `system_instruction`; rendered GitHub Markdown escapes raw HTML, neutralizes external links and `@mentions` outside fences, and uses dynamic code fences.
+- **Webhook integrity & replay defense**: validates `X-Hub-Signature-256` over raw request bytes via `crypto.timingSafeEqual` before JSON parsing; rejects unverified payloads without persisting or enqueueing.
+- **Outbound AI privacy**: disabled by default (`AI_REVIEW_ENABLED=false`, `AI_ALLOW_PRIVATE_REPOS=false`), gated by `AI_AUTHORIZED_INSTALLATIONS`, PEM-aware whole-buffer secret redaction (fail-closed on ambiguous continuations), and `store: false` with zero tools or URL fetching.
+- **Transport, headers & error safety**: `NODE_ENV=production` enforces strict MySQL TLS, `rediss://` Redis TLS with verified certificates (`rejectUnauthorized: true`, optional Redis-only `REDIS_SSL_CA_FILE`), HTTPS `GITHUB_API_BASE_URL`, JSON-API security headers, Pino log redaction, and fail-closed `sanitizeErrorForPersistence()`.
+- **Least-privilege GitHub App**: requests only `Metadata: Read`, `Contents: Read`, and `Pull requests: Read & Write`; publishes `COMMENT` reviews only (no approvals, change requests, merges, or commits).
 
 ---
 
@@ -190,7 +259,11 @@ $env:RUN_GEMINI_SMOKE_TEST='true'
 npx tsx --env-file-if-exists=.env tests/smoke/gemini-model.smoke.ts
 ```
 
-> **Live Infrastructure & Provider Note**: Automated tests mock MySQL/Prisma, Redis/ioredis, BullMQ `Queue`, and Gemini SDK clients so they run without external services. Live Node.js `22.12.0`, Docker builds, MySQL 8, Redis 7 TLS/ACL, POSIX `mkfifo` CA-loader check, `prisma migrate deploy`, GitHub App E2E, and live Gemini API verification remain pending.
+> **Live Infrastructure & Provider Note**: Automated tests mock MySQL/Prisma, Redis/ioredis, BullMQ `Queue`, and Gemini SDK clients so they run without external services. Live Node.js `22.12.0` container/staging validation, Docker builds, MySQL 8, Redis 7 TLS/ACL, POSIX `mkfifo` CA-loader check, `prisma migrate deploy`, GitHub App E2E, and live Gemini API verification remain pending.
+
+### Continuous Integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on pushes and pull requests targeting `main` using the Node.js version pinned in [`.nvmrc`](.nvmrc) with read-only repository permissions (`contents: read`): `npm ci`, `npm run prisma:generate`, `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run build`, and `npm test`.
 
 ---
 
@@ -206,4 +279,17 @@ npx tsx --env-file-if-exists=.env tests/smoke/gemini-model.smoke.ts
 | M8-B03 (`REDIS_SSL_CA_FILE`)           | Accepted (source level)       | Option B implemented: per-client Redis CA trust (replaces default CA for Redis only, requires `rediss://`, `O_NONBLOCK`, bounded 1 MiB read, zero global trust change).               |
 | Milestone 8 Phase 1 Blueprint (Rev. 4) | Design only (not provisioned) | Dedicated Linux validation environment design documenting `m8_restore`, post-DNAT `DOCKER-USER`, explicit DNS aliases, `recovery-driver`, `GITHUB_MOCK`, PITR & RTO design.           |
 | **`R-02` / `AC-14` Outbox fencing**    | **OPEN**                      | Outbox stale-worker active-lease/fencing decision remains pending deterministic live concurrency validation (`M8-B07`).                                                               |
-| Live Infrastructure Validation         | **`NOT RUN`**                 | Node.js `22.12.0`, Docker builds, MySQL 8 TLS/PITR, Redis 7 TLS/ACL, GitHub App E2E, and Gemini smoke test have not been executed against live infrastructure.                        |
+| Live Infrastructure Validation         | **`NOT RUN`**                 | Node.js `22.12.0` staging/container runs, Docker builds, MySQL 8 TLS/PITR, Redis 7 TLS/ACL, GitHub App E2E, and Gemini smoke test have not been executed against live infrastructure. |
+
+### Production Limitations
+
+- **Not production-ready**: live MySQL 8 TLS/PITR, Redis 7 TLS/ACL, POSIX `mkfifo` CA-loader checks, container builds, GitHub App E2E, and optional Gemini smoke testing have not yet executed on staging infrastructure.
+- **Single-replica Worker MVP**: deployment must enforce `replicas = 1` with stop-before-start restarts (single global heartbeat key).
+- **Open Outbox fencing decision (`R-02` / `AC-14`)**: stale-worker active-lease/fencing behavior requires deterministic live concurrency validation before production sign-off.
+- **Language & analysis scope**: JavaScript and TypeScript (`.js`, `.jsx`, `.ts`, `.tsx`) only; syntax-only AST checks cannot perform cross-file taint or type-checked promise analysis.
+
+## Future Scope
+
+- Execute Milestone 8 Phase 1–2 validation against isolated Linux infrastructure (Docker, MySQL 8 TLS/PITR, Redis 7 TLS/ACL, dedicated GitHub App test repo, and opt-in synthetic Gemini smoke checks).
+- Resolve `R-02` / `AC-14` Outbox stale-worker fencing based on deterministic live concurrency evidence.
+- Post-MVP enhancements tracked in planning docs: database-backed AI authorization controls, multi-replica Worker heartbeat/registry support, additional language analyzers, and an optional web dashboard.
